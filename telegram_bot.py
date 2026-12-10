@@ -16,12 +16,42 @@ def _get_credentials() -> tuple[str, str]:
     return token, chat_id
 
 
+def _resolve_chat_id_from_updates(token: str) -> str | None:
+    """Eğer kayıtlı CHAT_ID bulunamazsa, bota /start yazan yetkili sohbetin ID'sini otomatik bulur."""
+    allowed_username = USER_PROFILE["telegram_username"].lstrip("@").lower()
+    try:
+        me = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=REQUEST_TIMEOUT).json()
+        bot_user = me.get("result", {}).get("username", "bilinmiyor")
+        print(f"[BİLGİ] Aktif bot kullanıcı adı: @{bot_user}")
+
+        upd = requests.get(f"https://api.telegram.org/bot{token}/getUpdates", timeout=REQUEST_TIMEOUT).json()
+        results = upd.get("result", [])
+        if not results:
+            print(f"[UYARI] @{bot_user} botuna henüz hiç mesaj/start gelmemiş.")
+            return None
+
+        fallback_id = None
+        for item in reversed(results):
+            msg = item.get("message") or item.get("edited_message") or {}
+            chat = msg.get("chat") or {}
+            cid = str(chat.get("id", "")).strip()
+            uname = (msg.get("from", {}).get("username") or "").lower()
+            if cid and uname == allowed_username:
+                return cid
+            if cid and not fallback_id:
+                fallback_id = cid
+        return fallback_id
+    except Exception as exc:
+        print(f"[HATA] Chat ID otomatik tespit hatası: {exc}")
+        return None
+
+
 def send_telegram_message(text: str, chat_id: str | None = None, disable_preview: bool = True) -> bool:
     """Telegram'a HTML formatında mesaj gönderir (4096 karakterden uzunsa otomatik böler)."""
     token, default_chat_id = _get_credentials()
     target_chat = (chat_id or default_chat_id).strip()
-    if not token or not target_chat:
-        print("[UYARI] TELEGRAM_BOT_TOKEN veya TELEGRAM_CHAT_ID tanımlı değil. Mesaj gönderilmedi.")
+    if not token:
+        print("[UYARI] TELEGRAM_BOT_TOKEN tanımlı değil. Mesaj gönderilmedi.")
         return False
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
@@ -39,6 +69,21 @@ def send_telegram_message(text: str, chat_id: str | None = None, disable_preview
                 },
                 timeout=REQUEST_TIMEOUT,
             )
+            if not resp.ok and "chat not found" in resp.text.lower():
+                discovered = _resolve_chat_id_from_updates(token)
+                if discovered and discovered != target_chat:
+                    print(f"[BİLGİ] Doğru chat_id otomatik bulundu ({discovered}), tekrar gönderiliyor...")
+                    target_chat = discovered
+                    resp = requests.post(
+                        url,
+                        json={
+                            "chat_id": target_chat,
+                            "text": chunk,
+                            "parse_mode": "HTML",
+                            "disable_web_page_preview": disable_preview,
+                        },
+                        timeout=REQUEST_TIMEOUT,
+                    )
             if not resp.ok:
                 print(f"[HATA] Telegram API ({resp.status_code}): {resp.text[:250]}")
                 ok = False
