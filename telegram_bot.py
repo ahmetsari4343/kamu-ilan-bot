@@ -181,6 +181,9 @@ def format_jobs_message(jobs: list[JobListing], header: str) -> str:
             f"🏷️ {html.escape(cats)}",
             f"📌 Kaynak: {source}",
         ]
+        if job.positions:
+            pos_str = ", ".join(job.positions)
+            block.append(f"💼 Kadro / Alım: {html.escape(pos_str)}")
         if job.institution:
             block.append(f"🏢 Kurum: {html.escape(job.institution)}")
         if job.kpss_note:

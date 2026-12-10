@@ -41,8 +41,51 @@ class JobListing:
     body_text: str = ""
     is_private: bool = False
     matched_categories: list[str] = field(default_factory=list)
+    positions: list[str] = field(default_factory=list)
     kpss_note: str = ""
     score: int = 0
+
+
+# İlan metninden alınacak kadro / pozisyon adlarını çıkarmak için kurallar
+ROLE_PATTERNS: list[tuple[str, list[str]]] = [
+    ("Biyomedikal Teknikeri", ["biyomedikal teknikeri", "biyomedikal cihaz", "biyomedikal"]),
+    ("Sağlık Teknikeri", ["sağlık teknikeri", "saglik teknikeri"]),
+    ("Raylı Sistemler Teknikeri / Personeli", ["raylı sistem", "rayli sistem", "tren teşkil", "tren teskil", "sinyalizasyon", "katener"]),
+    ("Elektrik-Elektronik Teknikeri", ["elektrik-elektronik tekniker", "elektrik elektronik tekniker", "elektrik teknikeri", "elektronik teknikeri"]),
+    ("Elektrik-Elektronik Teknisyeni", ["elektrik-elektronik teknisyen", "elektrik elektronik teknisyen", "elektrik teknisyeni", "elektronik teknisyeni"]),
+    ("Bakım Onarım Personeli", ["bakım onarım", "bakim onarim", "bakım ve onarım", "endüstriyel bakım", "elektrikçi", "elektrikci"]),
+    ("Koruma ve Güvenlik Görevlisi (Silahlı)", ["silahlı güvenlik", "silahli guvenlik", "silahlı özel güvenlik", "silahlı koruma"]),
+    ("Koruma ve Güvenlik Görevlisi", ["koruma ve güvenlik", "koruma ve guvenlik", "güvenlik görevlisi", "guvenlik gorevlisi", "özel güvenlik"]),
+    ("İnfaz ve Koruma Memuru", ["infaz ve koruma"]),
+    ("Çarşı ve Mahalle Bekçisi", ["çarşı ve mahalle bekçisi", "bekçi alımı", "bekci alimi"]),
+    ("Zabıta Memuru", ["zabıta memuru", "zabita memuru"]),
+    ("Büro Personeli", ["büro personeli", "buro personeli"]),
+    ("Destek Personeli", ["destek personeli"]),
+    ("Veri Hazırlama ve Kontrol İşletmeni", ["veri hazırlama", "vhki"]),
+    ("Bilgisayar İşletmeni", ["bilgisayar işletmeni", "bilgisayar isletmeni"]),
+    ("Sürekli İşçi / Kamu İşçisi", ["sürekli işçi", "surekli isci", "kamu işçisi", "kamu iscisi"]),
+    ("Tekniker", ["tekniker"]),
+    ("Teknisyen", ["teknisyen"]),
+]
+
+
+def extract_positions(text: str, max_items: int = 4) -> list[str]:
+    """İlan metninde geçen spesifik kadro/pozisyon isimlerini çıkarır."""
+    t = tr_lower(text)
+    found: list[str] = []
+    for label, keywords in ROLE_PATTERNS:
+        # Daha spesifik bir versiyonu zaten eklendiyse genel olanı atla
+        if label == "Koruma ve Güvenlik Görevlisi" and "Koruma ve Güvenlik Görevlisi (Silahlı)" in found:
+            continue
+        if label == "Tekniker" and any("Tekniker" in x for x in found):
+            continue
+        if label == "Teknisyen" and any("Teknisyen" in x for x in found):
+            continue
+        if any(tr_lower(kw) in t for kw in keywords):
+            found.append(label)
+            if len(found) >= max_items:
+                break
+    return found
 
 
 def is_kpss_free_posting(text: str) -> bool:
@@ -250,6 +293,7 @@ def evaluate_job(job: JobListing) -> bool:
         if not matched:
             return False
         job.matched_categories = matched
+        job.positions = extract_positions(full_text)
         job.score = score
         return True
 
@@ -292,6 +336,7 @@ def evaluate_job(job: JobListing) -> bool:
         return False
 
     job.matched_categories = matched
+    job.positions = extract_positions(full_text)
     job.kpss_note = kpss_note
     job.score = score
     return True

@@ -6,7 +6,7 @@ import re
 from bs4 import BeautifulSoup
 
 from config import PRIVATE_SECTOR_SEARCHES
-from matcher import JobListing, tr_lower
+from matcher import JobListing, extract_positions, tr_lower
 from scrapers import fetch_text, make_session, stable_id
 
 
@@ -65,6 +65,7 @@ def scrape_private_sector(max_per_category: int = 8) -> list[JobListing]:
                     source="Eleman.net (Özel Sektör)",
                     is_private=True,
                     matched_categories=[cat_label],
+                    positions=extract_positions(title),
                     body_text=title,
                 )
             )
