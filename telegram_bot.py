@@ -190,7 +190,11 @@ def format_jobs_message(jobs: list[JobListing], header: str) -> str:
             block.append(html.escape(job.kpss_note))
         if job.date_text:
             block.append(f"📅 {html.escape(job.date_text)}")
-        block.append(f'🔗 <a href="{url}">İlanı Görüntüle</a>')
+        block.append(f'🔗 <a href="{url}">İlan Detayı</a>')
+        if job.apply_url and job.apply_url != job.url:
+            apply_u = html.escape(job.apply_url, quote=True)
+            apply_lbl = html.escape(job.apply_label or "Başvuru Ekranı")
+            block.append(f'📝 <a href="{apply_u}">{apply_lbl}</a>')
         lines.append("\n".join(block))
         lines.append("")
 

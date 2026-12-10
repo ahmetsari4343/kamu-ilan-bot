@@ -78,10 +78,28 @@ def scrape_memurlar_ilan(max_details: int = 30) -> list[JobListing]:
         try:
             detail_html = fetch_text(session, url, default_encoding="windows-1254")
             dsoup = BeautifulSoup(detail_html, "html.parser")
-            for tag in dsoup(["script", "style", "nav", "footer", "header"]):
+            for tag in dsoup(["script", "style", "nav", "footer", "header", "form", "aside"]):
                 tag.decompose()
             root = dsoup.body or dsoup
-            body_text = re.sub(r"\s+", " ", root.get_text(" ", strip=True))[:15000]
+            raw_text = re.sub(r"\s+", " ", root.get_text(" ", strip=True))
+            # Memurlar.net üst menü / şikayet formu gürültüsünü temizle
+            for marker in ["Şikayet Et", "Ana sayfa"]:
+                idx = raw_text.find(marker)
+                if 0 <= idx < 1500:
+                    raw_text = raw_text[idx + len(marker):].strip()
+            # Alt kısımdaki 'Benzer / Diğer İlanlar' ve site footer'ını kes (yanlış eşleşmeyi önler)
+            for end_marker in [
+                "Memurlar.Net Hakkımızda",
+                "Hakkımızda Künye",
+                "İlanı Paylaş",
+                "Benzer İlanlar",
+                "Diğer İlanlar",
+                "Son Eklenen İlanlar",
+            ]:
+                eidx = raw_text.find(end_marker)
+                if eidx > 200:
+                    raw_text = raw_text[:eidx].strip()
+            body_text = raw_text[:18000]
         except Exception as exc:
             print(f"[memurlar] Detay alınamadı ({url}): {exc}")
 
