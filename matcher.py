@@ -68,18 +68,18 @@ def analyze_kpss_requirement(text: str, user_kpss: float = USER_PROFILE["kpss_sc
     ):
         return True, "✅ KPSS şartsız / Kura ile"
 
-    # Metinde geçen KPSS taban puanlarını bul (ör: "en az 60 puan", "65 ve üzeri", "KPSS 70", "P93 puan türünden 60")
+    # Metinde geçen KPSS taban puanlarını bul (ör: "en az 60 puan", "65 ve üzeri", "P93 puan türünden 60")
     patterns = [
-        r"(?:en\s+az|asgari|taban)\s*(\d{2})\s*(?:puan|ve\s+üzeri|ve\s+uzeri|\+)",
-        r"kpss[^\.\n]{0,60}?(\d{2})\s*(?:puan|ve\s+üzeri|ve\s+uzeri)",
-        r"p93[^\.\n]{0,40}?(\d{2})\s*(?:puan|ve\s+üzeri|ve\s+uzeri)?",
-        r"(\d{2})\s*(?:ve\s+üzeri|ve\s+uzeri)\s*puan",
+        r"(?:en\s+az|asgari|taban)\s*(?<!p)(\d{2})\s*(?:puan|ve\s+üzeri|ve\s+uzeri|\+)",
+        r"kpss[^\.\n]{0,60}?(?<!p)(\d{2})\s*(?:puan|ve\s+üzeri|ve\s+uzeri)",
+        r"p93[^\.\n]{0,40}?(?<!p)(\d{2})\s*(?:puan|ve\s+üzeri|ve\s+uzeri)",
+        r"(?<!p)(\d{2})\s*(?:ve\s+üzeri|ve\s+uzeri)\s*puan",
     ]
     found_scores: list[int] = []
     for pat in patterns:
         for m in re.finditer(pat, t):
             val = int(m.group(1))
-            if 45 <= val <= 95:
+            if 50 <= val <= 90:
                 found_scores.append(val)
 
     if not found_scores:
