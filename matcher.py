@@ -45,15 +45,10 @@ class JobListing:
     score: int = 0
 
 
-def analyze_kpss_requirement(text: str, user_kpss: float = USER_PROFILE["kpss_score"]) -> tuple[bool, str]:
-    """
-    Metindeki KPSS taban puan şartını analiz eder.
-    Dönüş: (uygun_mu, aciklama_notu)
-    """
+def is_kpss_free_posting(text: str) -> bool:
+    """İlanın KPSS şartsız / noter kurası ile olup olmadığını kontrol eder."""
     t = tr_lower(text)
-
-    # KPSS şartsız / kura / işçi alımı tespiti
-    if any(
+    return any(
         phrase in t
         for phrase in [
             "kpss şartı aranma",
@@ -65,7 +60,110 @@ def analyze_kpss_requirement(text: str, user_kpss: float = USER_PROFILE["kpss_sc
             "kura ile",
             "kura çekimi",
         ]
-    ):
+    )
+
+
+def check_kpss_type_eligibility(text: str) -> tuple[bool, str]:
+    """
+    Kullanıcı Ön Lisans mezunu olduğu için sadece KPSS P93 puanına sahiptir.
+    - KPSS şartsız / kura ilanları: UYGUN
+    - P93 / Ön Lisans içeren ilanlar: UYGUN
+    - Sadece Ortaöğretim (P94) veya sadece Lisans (P3) KPSS isteyen ilanlar: UYGUN DEĞİL
+    """
+    t = tr_lower(text)
+    if is_kpss_free_posting(t):
+        return True, "KPSS şartsız"
+
+    has_p93 = any(
+        k in t
+        for k in [
+            "p93",
+            "kpssp93",
+            "ön lisans",
+            "önlisans",
+            "on lisans",
+            "onlisans",
+            "meslek yüksekokul",
+            "meslek yuksekokul",
+            "2 yıllık",
+            "iki yıllık",
+        ]
+    )
+    has_p94 = any(
+        k in t
+        for k in [
+            "p94",
+            "kpssp94",
+            "ortaöğretim",
+            "ortaogretim",
+            "lise mezunu",
+            "lise ve dengi",
+        ]
+    )
+    has_p3 = bool(re.search(r"\b(?:kpss)?p3\b", t)) or bool(
+        re.search(r"(?<!ön\s)(?<!ön)(?<!on\s)(?<!on)\blisans\s+mezunu", t)
+    )
+
+    if has_p93:
+        return True, "P93"
+
+    # P93 / Ön lisans hiç geçmiyor ama Ortaöğretim (P94) veya Lisans (P3) geçiyorsa ele
+    if has_p94:
+        return False, "Sadece Ortaöğretim (P94)"
+    if has_p3:
+        return False, "Sadece Lisans (P3)"
+
+    # Metinde eğitim düzeyi açıkça belirtilmemişse (kısa duyuru vb.) kaçırmamak için izin ver
+    return True, "Belirsiz"
+
+
+def has_any_associate_degree_opportunity(text: str) -> bool:
+    """'Herhangi bir ön lisans programından mezun' gibi genel ön lisans (P93) fırsatlarını yakalar."""
+    t = tr_lower(text)
+    explicit_phrases = [
+        "herhangi bir ön lisans",
+        "herhangi bir önlisans",
+        "herhangi bir on lisans",
+        "herhangi bir onlisans",
+        "ön lisans programlarının herhangi",
+        "önlisans programlarının herhangi",
+        "ön lisans bölümlerinin herhangi",
+        "önlisans bölümlerinin herhangi",
+        "yüksekokulların herhangi bir",
+        "yuksekokullarin herhangi bir",
+        "ön lisans mezunu olmak",
+        "önlisans mezunu olmak",
+        "herhangi bir meslek yüksekokul",
+    ]
+    if any(p in t for p in explicit_phrases):
+        return True
+
+    # Ayrıca P93 ile genel büro/destek/memur/koruma alımı varsa
+    has_p93 = any(k in t for k in ["p93", "kpssp93", "ön lisans", "önlisans", "on lisans", "onlisans"])
+    has_general_role = any(
+        r in t
+        for r in [
+            "büro personeli",
+            "buro personeli",
+            "destek personeli",
+            "koruma ve güvenlik",
+            "memur",
+            "veri hazırlama",
+            "bilgisayar işletmeni",
+            "infaz ve koruma",
+        ]
+    )
+    return has_p93 and has_general_role
+
+
+def analyze_kpss_requirement(text: str, user_kpss: float = USER_PROFILE["kpss_score"]) -> tuple[bool, str]:
+    """
+    Metindeki KPSS taban puan şartını analiz eder.
+    Dönüş: (uygun_mu, aciklama_notu)
+    """
+    t = tr_lower(text)
+
+    if is_kpss_free_posting(t):
         return True, "✅ KPSS şartsız / Kura ile"
 
     # Metinde geçen KPSS taban puanlarını bul (ör: "en az 60 puan", "65 ve üzeri", "P93 puan türünden 60")
@@ -83,15 +181,15 @@ def analyze_kpss_requirement(text: str, user_kpss: float = USER_PROFILE["kpss_sc
                 found_scores.append(val)
 
     if not found_scores:
-        return True, "ℹ️ KPSS barajı detayda kontrol edilmeli"
+        return True, "ℹ️ KPSS P93 barajı detayda kontrol edilmeli"
 
     min_req = min(found_scores)
     max_req = max(found_scores)
 
     if min_req <= user_kpss:
         if max_req > user_kpss:
-            return True, f"✅ KPSS {min_req}+ kadro mevcut (bazı kadrolar {max_req}+)"
-        return True, f"✅ KPSS {min_req}+ (Puanın: {user_kpss})"
+            return True, f"✅ KPSS P93 {min_req}+ kadro mevcut (bazı kadrolar {max_req}+)"
+        return True, f"✅ KPSS P93 {min_req}+ (Puanın: {user_kpss})"
 
     # Tüm bulunan barajlar kullanıcının puanından (68.1) yüksekse
     return False, f"❌ KPSS barajı {min_req}+ (Puanın: {user_kpss})"
@@ -119,7 +217,6 @@ def evaluate_job(job: JobListing) -> bool:
     full_fold = ascii_fold(full_text)
 
     # 1. Sonuç duyurusu / görevde yükselme / sadece akademik vb. kesin dışlamalar
-    # Başlıkta açıkça sonuç/görevde yükselme/akademik geçiyorsa direkt ele
     hard_title_excludes = [
         "sonuç", "sonuc", "görevde yükselme", "gorevde yukselme",
         "unvan değişikliği", "unvan degisikligi", "öğretim üyesi",
@@ -156,32 +253,41 @@ def evaluate_job(job: JobListing) -> bool:
         job.score = score
         return True
 
-    # 4. Kamu ilanında genel dışlama kontrolü (eğer doğrudan kategori eşleşmesi yoksa)
+    # 4. Kamu ilanında KPSS türü kontrolü: Sadece Ortaöğretim (P94) veya sadece Lisans (P3) ise ELE
+    kpss_type_ok, _ = check_kpss_type_eligibility(full_text)
+    if not kpss_type_ok:
+        return False
+
+    # 5. "Herhangi bir ön lisans mezunu" (KPSS P93) fırsatı varsa ekle
+    if has_any_associate_degree_opportunity(full_text):
+        matched.append("🎓 Genel Ön Lisans (P93)")
+        score += 3
+
+    # 6. Hâlâ eşleşme yoksa genel ön lisans tekniker/işçi kontrolü
     if not matched:
         if any(ex in full_low or ex in full_fold for ex in EXCLUDE_ONLY_KEYWORDS):
             return False
 
-        # Ön lisans / lise genel destek veya koruma/tekniker/teknisyen alımı mı?
-        has_level = any(
+        has_p93_level = any(
             lv in full_low
-            for lv in ["ön lisans", "on lisans", "önlisans", "onlisans", "ortaöğretim", "ortaogretim", "lise mezunu"]
+            for lv in ["p93", "kpssp93", "ön lisans", "on lisans", "önlisans", "onlisans"]
         )
         has_role = any(
             rl in full_low
-            for rl in ["tekniker", "teknisyen", "destek personeli", "büro personeli", "buro personeli", "sürekli işçi", "surekli isci"]
+            for rl in ["tekniker", "sürekli işçi", "surekli isci"]
         )
-        if has_level and has_role:
-            matched.append("🏛️ Ön Lisans / Lise Kamu Alımı")
+        if has_p93_level and has_role:
+            matched.append("🏛️ Ön Lisans (P93) Kamu Alımı")
             score += 2
         else:
             return False
 
-    # 5. KPSS puan kontrolü (68.1)
+    # 7. KPSS puan kontrolü (68.1)
     kpss_ok, kpss_note = analyze_kpss_requirement(full_text)
     if not kpss_ok:
         return False
 
-    # 6. Yaş kontrolü (26)
+    # 8. Yaş kontrolü (26)
     if not check_age_requirement(full_text):
         return False
 
