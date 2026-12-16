@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 
 from config import (
     CATEGORY_KEYWORDS,
@@ -295,10 +296,150 @@ def check_age_requirement(text: str, user_age: int = USER_PROFILE["age"]) -> boo
     return True
 
 
+TR_TZ = timezone(timedelta(hours=3))
+TR_MONTHS = {
+    "ocak": 1,
+    "şubat": 2,
+    "subat": 2,
+    "mart": 3,
+    "nisan": 4,
+    "mayıs": 5,
+    "mayis": 5,
+    "haziran": 6,
+    "temmuz": 7,
+    "ağustos": 8,
+    "agustos": 8,
+    "eylül": 9,
+    "eylul": 9,
+    "ekim": 10,
+    "kasım": 11,
+    "kasim": 11,
+    "aralık": 12,
+    "aralik": 12,
+}
+_MONTH_PAT = "|".join(TR_MONTHS.keys())
+
+
+def _safe_date(y: int, m: int, d: int) -> date | None:
+    try:
+        if 2024 <= y <= 2030:
+            return date(y, m, d)
+    except ValueError:
+        return None
+    return None
+
+
+def extract_application_dates(text: str, today: date | None = None) -> tuple[date | None, date | None]:
+    """
+    İlan metninde 'başvuru / müracaat' bağlamında geçen başvuru başlangıç ve bitiş tarihlerini çıkarır.
+    Dönüş: (start_date, end_date)
+    """
+    if today is None:
+        today = datetime.now(TR_TZ).date()
+
+    t = tr_lower(text)
+    # Başvuru/müracaat geçen tüm noktaların çevresindeki pencereleri topla
+    snippets: list[str] = []
+    for m in re.finditer(r"başvur|basvur|müracaat|muracaat", t):
+        start = max(0, m.start() - 40)
+        end = min(len(t), m.end() + 260)
+        snippets.append(t[start:end])
+
+    if not snippets:
+        return None, None
+
+    for snip in snippets:
+        # 1. Sayısal tarih aralığı: 15.12.2026 - 30.12.2026 veya 15/12/2026 ile 30/12/2026
+        m = re.search(
+            r"(\d{1,2})[./](\d{1,2})[./](\d{4})\s*(?:-|–|—|ile|tarihinde\s+başlay[^\d]{0,35}|tarihinden\s+itibaren[^\d]{0,35})\s*(\d{1,2})[./](\d{1,2})[./](\d{4})",
+            snip,
+        )
+        if m:
+            d1 = _safe_date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            d2 = _safe_date(int(m.group(6)), int(m.group(5)), int(m.group(4)))
+            if d1 and d2 and d1 <= d2:
+                return d1, d2
+
+        # 2. Aynı ay içinde gün aralığı: 21 - 31 Aralık 2026 veya 21-31 Aralık
+        m = re.search(
+            rf"(\d{{1,2}})\s*(?:-|–|—|ile)\s*(\d{{1,2}})\s+({_MONTH_PAT})(?:\s+(\d{{4}}))?",
+            snip,
+        )
+        if m:
+            month = TR_MONTHS[m.group(3)]
+            year = int(m.group(4)) if m.group(4) else today.year
+            d1 = _safe_date(year, month, int(m.group(1)))
+            d2 = _safe_date(year, month, int(m.group(2)))
+            if d1 and d2 and d1 <= d2:
+                return d1, d2
+
+        # 3. İki farklı ay/tarih aralığı: 21 Aralık 2026 - 04 Ocak 2027 veya 21 Aralık 2026 tarihinde başlayıp 4 Ocak 2027
+        m = re.search(
+            rf"(\d{{1,2}})\s+({_MONTH_PAT})(?:\s+(\d{{4}}))?\s*(?:-|–|—|ile|tarihinde\s+başlay[^\d]{{0,40}}|tarihinden\s+itibaren[^\d]{{0,40}})\s*(\d{{1,2}})\s+({_MONTH_PAT})(?:\s+(\d{{4}}))?",
+            snip,
+        )
+        if m:
+            m1 = TR_MONTHS[m.group(2)]
+            m2 = TR_MONTHS[m.group(5)]
+            y2 = int(m.group(6)) if m.group(6) else today.year
+            y1 = int(m.group(3)) if m.group(3) else (y2 - 1 if m1 > m2 else y2)
+            d1 = _safe_date(y1, m1, int(m.group(1)))
+            d2 = _safe_date(y2, m2, int(m.group(4)))
+            if d1 and d2 and d1 <= d2:
+                return d1, d2
+
+        # 4. Tekil başlangıç tarihi (sayısal): 22.12.2026 tarihinden itibaren / tarihinde başlayacak
+        m = re.search(
+            r"(\d{1,2})[./](\d{1,2})[./](\d{4})\s*tarih(?:inde\s+başlay|inden\s+itibaren)",
+            snip,
+        )
+        if m:
+            d1 = _safe_date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            if d1:
+                return d1, None
+
+        # 5. Tekil başlangıç tarihi (yazılı ay): 22 Aralık 2026 tarihinden itibaren / tarihinde başlayacak
+        m = re.search(
+            rf"(\d{{1,2}})\s+({_MONTH_PAT})(?:\s+(\d{{4}}))?\s*tarih(?:inde\s+başlay|inden\s+itibaren)",
+            snip,
+        )
+        if m:
+            month = TR_MONTHS[m.group(2)]
+            year = int(m.group(3)) if m.group(3) else today.year
+            d1 = _safe_date(year, month, int(m.group(1)))
+            if d1:
+                return d1, None
+
+    return None, None
+
+
+def check_application_dates(text: str, today: date | None = None) -> tuple[bool, str]:
+    """
+    Başvuru tarihini bugüne (Türkiye saati) göre kontrol eder.
+    - Henüz başlamamışsa (start_date > today): False (gönderilmez; günü gelince gönderilir)
+    - Süresi dolmuşsa (end_date < today): False
+    - Aktifse veya tarih bulunamadıysa: True + varsa tarih etiketi
+    """
+    if today is None:
+        today = datetime.now(TR_TZ).date()
+
+    start_d, end_d = extract_application_dates(text, today=today)
+    if start_d and start_d > today:
+        return False, f"Henüz başlamadı ({start_d.strftime('%d.%m.%Y')})"
+    if end_d and end_d < today:
+        return False, f"Başvuru süresi doldu ({end_d.strftime('%d.%m.%Y')})"
+
+    if start_d and end_d:
+        return True, f"Başvuru: {start_d.strftime('%d.%m.%Y')} - {end_d.strftime('%d.%m.%Y')}"
+    if start_d:
+        return True, f"Başvuru Başlangıç: {start_d.strftime('%d.%m.%Y')}"
+    return True, ""
+
+
 def evaluate_job(job: JobListing) -> bool:
     """
     İlanı kullanıcının profiline göre değerlendirir.
-    Sadece Ön Lisans (KPSS P93 <= 68.1) veya KPSS şartsız uygun ilanları kabul eder.
+    Sadece Ön Lisans (KPSS P93 <= 68.1) veya KPSS şartsız ve başvurusu aktif ilanları kabul eder.
     """
     title_low = tr_lower(job.title)
     title_fold = ascii_fold(job.title)
@@ -348,7 +489,12 @@ def evaluate_job(job: JobListing) -> bool:
     if not check_age_requirement(full_text):
         return False
 
-    # 6. Bağlam duyarlı kategori eşleştirme (P94-only veya Mühendis-only kadroları ele!)
+    # 6. Başvuru tarihi kontrolü (henüz başlamamış veya süresi dolmuş ilanları ele!)
+    date_ok, date_label = check_application_dates(full_text)
+    if not date_ok:
+        return False
+
+    # 7. Bağlam duyarlı kategori eşleştirme (P94-only veya Mühendis-only kadroları ele!)
     kpss_free = is_kpss_free_posting(full_text)
     matched: list[str] = []
     score = 0
@@ -357,12 +503,10 @@ def evaluate_job(job: JobListing) -> bool:
         cat_hit = False
         for kw in keywords:
             kw_low = tr_lower(kw)
-            # Başlıkta geçiyorsa doğrudan kontrol
             if kw_low in title_low:
                 cat_hit = True
                 score += 5
                 continue
-            # Metin içinde geçtiği tüm yerlere bak; en az biri P94/P3-only DEĞİLSE geçerli say
             for m in re.finditer(re.escape(kw_low), full_low):
                 if kpss_free or not _is_context_p94_or_p3_only(full_low, m.start()):
                     cat_hit = True
@@ -371,7 +515,7 @@ def evaluate_job(job: JobListing) -> bool:
         if cat_hit:
             matched.append(cat_name)
 
-    # 7. "Herhangi bir ön lisans programından mezun" (KPSS P93) fırsatı
+    # 8. "Herhangi bir ön lisans programından mezun" (KPSS P93) fırsatı
     if has_any_associate_degree_opportunity(full_text):
         matched.append("🎓 Herhangi Bir Ön Lisans (P93)")
         score += 4
@@ -382,6 +526,8 @@ def evaluate_job(job: JobListing) -> bool:
     job.matched_categories = matched
     job.positions = extract_positions(full_text)
     job.kpss_note = kpss_note
+    if date_label and not job.date_text:
+        job.date_text = date_label
     job.apply_url, job.apply_label = extract_apply_url(full_text, fallback_url=job.url)
     job.score = score
     return True
